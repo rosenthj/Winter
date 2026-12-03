@@ -27,6 +27,7 @@ void GetFEN(Board &board, const StrArgs);
 void CheckIfRepetitionPossible(Board &board, const StrArgs);
 void PrintBitboards(Board &board, const StrArgs);
 void EvaluateBoard(Board &board, const StrArgs);
+void QSLabel(Board &board, const StrArgs tokens);
 
 }
 

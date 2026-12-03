@@ -1082,6 +1082,8 @@ void clear_killers_and_counter_moves() {
 
 Score QSearch(Board &board) {
   Threads.main_thread->board.SetToSamePosition(board);
+  // The height of every node is measured from here, so ScoreThread starts from scratch at the root.
+  Threads.main_thread->root_height = board.get_num_made_moves();
   return QuiescentSearch((*Threads.main_thread), kMinScore, kMaxScore);
 }
 
