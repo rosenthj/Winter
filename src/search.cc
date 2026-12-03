@@ -48,6 +48,8 @@ enum class NodeType {
 int32_t contempt = 0;
 bool armageddon = false;
 std::array<Score, 2> draw_score { kDrawScore, kDrawScore };
+// Whether QuiescentSearch skips captures with negative SEE; see SetQSSEEPruning.
+bool qs_see_pruning = true;
 
 Milliseconds rsearch_duration;
 Depth rsearch_depth;
@@ -347,7 +349,7 @@ Score QuiescentSearch(Thread &t, Score alpha, const Score beta) {
   for (Move move : moves) {
     //SEE pruning
     //Exception for checking moves: -16.03 +/- 10.81
-    if (!in_check && GetMoveType(move) != kEnPassant && !t.board.NonNegativeSEE(move)) {
+    if (qs_see_pruning && !in_check && GetMoveType(move) != kEnPassant && !t.board.NonNegativeSEE(move)) {
       continue;
     }
 
@@ -1078,6 +1080,14 @@ void end_search() {
 
 void clear_killers_and_counter_moves() {
   Threads.clear_killers_and_countermoves();
+}
+
+void SetQSSEEPruning(bool enabled) {
+  qs_see_pruning = enabled;
+}
+
+size_t MainThreadNodes() {
+  return Threads.main_thread->nodes;
 }
 
 Score QSearch(Board &board) {

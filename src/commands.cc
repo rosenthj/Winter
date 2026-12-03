@@ -169,13 +169,6 @@ std::vector<std::string> row_to_fen_tokens(const std::vector<uint16_t> &cols, co
 
 }
 
-// qslabel <in> <out>: for every training row in <in>, written by WinterTraining's qs_label.py
-// as a uint8 column count followed by that many uint16 feature columns, appends four float32
-// to <out>: the static evaluation and the quiescence search score of the row (white to move),
-// then the same two with black to move instead, as if white had passed. All four are expected
-// scores for the side to move. The pass is skipped (NaN) when white is in check.
-// Only quiescence searches run, so the correction history stays empty and every static score
-// is the raw network output.
 namespace {
 
 // What QS's own SEE filter says about one position: whether any move QS would search passes
@@ -272,11 +265,25 @@ void SEELabel(Board &, const StrArgs tokens) {
             << " eval_from_scratch " << eval_ns / timed << " timer " << empty_ns / timed << std::endl;
 }
 
+// qslabel <in> <out>: for every training row in <in>, written by WinterTraining's qs_label.py
+// as a uint8 column count followed by that many uint16 feature columns, appends four float32
+// to <out>: the static evaluation and the quiescence search score of the row (white to move),
+// then the same two with black to move instead, as if white had passed. All four are expected
+// scores for the side to move. The pass is skipped (NaN) when white is in check.
+// Only quiescence searches run, so the correction history stays empty and every static score
+// is the raw network output.
+// qslabel <in> <out> nosee: the same with QS searching every capture rather than only those
+// with non-negative SEE, so a capture SEE misjudges cannot hide a gain.
+// Prints the rows and the QS nodes searched: in total and the most for one row.
 void QSLabel(Board &, const StrArgs tokens) {
   if (tokens.size() < 3) {
-    std::cout << "usage: qslabel <in> <out>" << std::endl;
+    std::cout << "usage: qslabel <in> <out> [nosee]" << std::endl;
     return;
   }
+  const bool nosee = tokens.size() > 3 && tokens[3] == "nosee";
+  search::SetQSSEEPruning(!nosee);
+  size_t max_nodes = 0;
+  const size_t nodes_at_start = search::MainThreadNodes();
   const bool chess960 = settings::get_chess960_mode();
   settings::set_chess960_mode(true);
   std::ifstream in(tokens[1], std::ios::binary);
@@ -291,6 +298,7 @@ void QSLabel(Board &, const StrArgs tokens) {
     result.fill(std::nanf(""));
     Board board;
     board.SetBoard(row_to_fen_tokens(cols, true));
+    const size_t row_start = search::MainThreadNodes();
     result[0] = net_evaluation::ScoreBoard(board).to_wpct();
     result[1] = search::QSearch(board).to_wpct();
     if (!board.InCheck()) {
@@ -299,11 +307,14 @@ void QSLabel(Board &, const StrArgs tokens) {
       result[2] = net_evaluation::ScoreBoard(passed).to_wpct();
       result[3] = search::QSearch(passed).to_wpct();
     }
+    max_nodes = std::max(max_nodes, search::MainThreadNodes() - row_start);
     out.write(reinterpret_cast<const char*>(result.data()), sizeof(result));
     ++rows;
   }
   settings::set_chess960_mode(chess960);
-  std::cout << "qslabel " << rows << std::endl;
+  search::SetQSSEEPruning(true);
+  std::cout << "qslabel " << rows << " nodes " << search::MainThreadNodes() - nodes_at_start
+            << " max_nodes_per_row " << max_nodes << std::endl;
 }
 
 }

@@ -43,6 +43,11 @@ Move FixedTimeSearch(Board board, Milliseconds time);
 Move NodeSearch(Board board, size_t num_nodes);
 Board SampleEval(Board board);
 Score QSearch(Board &board);
+// Off: QS searches every capture, not only those with non-negative SEE. For labeling only
+// (qslabel ... nosee); the engine's own search always prunes.
+void SetQSSEEPruning(bool enabled);
+// Nodes searched by the main thread so far, to measure QS trees when labeling.
+size_t MainThreadNodes();
 Score SQSearch(Board &board);
 Score get_last_search_score();
 size_t get_num_nodes();
