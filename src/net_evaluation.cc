@@ -33,7 +33,7 @@
 #include <limits>
 #include <list>
 
-INCBIN(uint8_t, NetWeights, "rew507sc_d32f64p16_ep40.qbin");
+INCBIN(uint8_t, NetWeights, "rew508c_d32f64p16_ep20.qbin");
 
 std::array<int32_t, 2> contempt = { 0, 0 };
 
