@@ -22,12 +22,14 @@ void CheckIfDraw(Board &board, const StrArgs);
 void PerftTest(Board &board, const StrArgs);
 void SymmetryTest(Board &board, const StrArgs);
 void SEE(Board &board, const StrArgs tokens);
+void SEEValueCommand(Board &board, const StrArgs tokens);
 void Perft(Board &board, const StrArgs tokens);
 void GetFEN(Board &board, const StrArgs);
 void CheckIfRepetitionPossible(Board &board, const StrArgs);
 void PrintBitboards(Board &board, const StrArgs);
 void EvaluateBoard(Board &board, const StrArgs);
 void QSLabel(Board &board, const StrArgs tokens);
+void SEELabel(Board &board, const StrArgs tokens);
 
 }
 

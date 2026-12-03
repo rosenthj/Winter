@@ -1317,6 +1317,49 @@ bool Board::NonNegativeSEE(const Move move) const {
   return (score >= 0 && cturn == get_turn()) || (score <= 0 && cturn == get_not_turn());
 }
 
+NScore Board::SEEValue(const Move move) const {
+  const Square source = GetMoveSource(move);
+  const Square target = GetMoveDestination(move);
+  BitBoard all_pieces = get_all_pieces() ^ GetSquareBitBoard(source);
+  PieceType attacker = GetPieceType(get_piece(source));
+  // gain[d]: what the side making capture d has netted if the exchange stopped after it.
+  std::array<NScore, 40> gain;
+  int d = 0;
+  gain[0] = GetMoveType(move) == kEnPassant ? see_values[kPawn]
+                                            : see_values[GetPieceType(get_piece(target))];
+  if (GetMoveType(move) >= kKnightPromotion) {
+    attacker = GetMoveType(move) - kKnightPromotion + kKnight;
+    gain[0] += see_values[attacker] - see_values[kPawn];
+  }
+  const BitBoard targetBB = GetSquareBitBoard(target);
+  BitBoard attackers = (bitops::SE(targetBB) | bitops::SW(targetBB)) & get_piece_bitboard(kWhite, kPawn);
+  attackers |= (bitops::NE(targetBB) | bitops::NW(targetBB)) & get_piece_bitboard(kBlack, kPawn);
+  attackers |= magic::GetAttackMap<kKnight>(target, all_pieces) & pt_bitboards[kKnight];
+  attackers |= magic::GetAttackMap<kBishop>(target, all_pieces) & (pt_bitboards[kBishop] | pt_bitboards[kQueen]);
+  attackers |= magic::GetAttackMap<kRook>(target, all_pieces) & (pt_bitboards[kRook] | pt_bitboards[kQueen]);
+  attackers |= magic::GetAttackMap<kKing>(target, all_pieces) & (pt_bitboards[kKing]);
+  attackers &= all_pieces;
+  Color cturn = get_not_turn();
+  while (d + 1 < static_cast<int>(gain.size())) {
+    ++d;
+    // Speculative: what the next side nets if it takes the piece that just captured.
+    // No early exit when both options lose: that shortcut keeps only the sign of the result,
+    // and the value is wanted here.
+    gain[d] = see_values[attacker] - gain[d - 1];
+    PieceType pt = next_see_attacker<kPawn>(cturn, target, attackers, all_pieces);
+    if (pt == kNoPiece) {
+      break;
+    }
+    attacker = pt;
+    cturn ^= 0x1;
+  }
+  // Each side stops trading once continuing would net less than stopping.
+  while (--d) {
+    gain[d - 1] = -std::max<NScore>(-gain[d - 1], gain[d]);
+  }
+  return gain[0];
+}
+
 bool Board::IsMoveLegal(const Move move) const {
   assert(false); // Not yet properly implemented
   if (move == kNullMove) {

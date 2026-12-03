@@ -123,6 +123,9 @@ public:
   bool GivesCheck(const Move move);
   void SetToSamePosition(const Board &board);
   bool NonNegativeSEE(const Move move) const;
+  // Material the side to move nets by making the capture and then trading on its square
+  // while it pays, in see_values units; the swap algorithm, so x-rays are included.
+  NScore SEEValue(const Move move) const;
   bool NonNegativeSEESquare(const Square target) const;
 
   Board copy() const;

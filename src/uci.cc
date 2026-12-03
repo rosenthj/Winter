@@ -399,6 +399,8 @@ const std::vector<UCICommand> uci_commands {
   {"can_repeat", commands::CheckIfRepetitionPossible},
   {"evaluate", commands::EvaluateBoard},
   {"qslabel", commands::QSLabel},
+  {"seelabel", commands::SEELabel},
+  {"seevalue", commands::SEEValueCommand},
   {"fen", commands::GetFEN},
   {"perft", commands::Perft},
   {"perft_test", commands::PerftTest}, 

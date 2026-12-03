@@ -49,6 +49,16 @@ void SEE(Board &board, const StrArgs tokens) {
   std::cout << board.NonNegativeSEE(move) << std::endl;
 }
 
+void SEEValueCommand(Board &board, const StrArgs tokens) {
+  for (Move move : board.GetMoves<kNonQuiescent>()) {
+    if (parse::MoveToString(move) == tokens[1]) {
+      std::cout << board.SEEValue(move) << std::endl;
+      return;
+    }
+  }
+  std::cout << "no such legal move" << std::endl;
+}
+
 void Perft(Board &board, const StrArgs tokens) {
   int index = 1;
   Depth depth = atoi(tokens[index++].c_str());
@@ -166,6 +176,102 @@ std::vector<std::string> row_to_fen_tokens(const std::vector<uint16_t> &cols, co
 // scores for the side to move. The pass is skipped (NaN) when white is in check.
 // Only quiescence searches run, so the correction history stays empty and every static score
 // is the raw network output.
+namespace {
+
+// What QS's own SEE filter says about one position: whether any move QS would search passes
+// it, the best SEEValue among those moves, and how many there are.
+struct SEESummary {
+  float any, best, moves;
+};
+
+SEESummary SummarizeSEE(Board &board) {
+  if (board.InCheck()) {
+    // QS searches every evasion here, so nothing can be ruled out.
+    return { 1, 10000, static_cast<float>(board.GetMoves<kQuiescent>().size()) };
+  }
+  std::vector<Move> moves = board.GetMoves<kQuiescent>();
+  SEESummary s = { 0, -10000, static_cast<float>(moves.size()) };
+  for (Move move : moves) {
+    // The filter QuiescentSearch applies before searching a move.
+    if (GetMoveType(move) == kEnPassant || board.NonNegativeSEE(move)) {
+      s.any = 1;
+    }
+    s.best = std::max(s.best, static_cast<float>(board.SEEValue(move)));
+  }
+  return s;
+}
+
+// The cheapest form of the quiet test: stop at the first move QS would search.
+bool AnySEEMove(Board &board) {
+  if (board.InCheck()) {
+    return true;
+  }
+  for (Move move : board.GetMoves<kQuiescent>()) {
+    if (GetMoveType(move) == kEnPassant || board.NonNegativeSEE(move)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+}
+
+// seelabel <in> <out>: for every row of <in> (the qslabel input format), appends six float32
+// to <out>: SummarizeSEE of the row (white to move), then of the row with black to move as if
+// white had passed (all NaN when white is in check). A row whose position has no move passing
+// QS's SEE filter gets QS's static score back, so its gap is zero.
+// Prints the mean time per position of the early-exit quiet test and of a full evaluation
+// from scratch, for comparing costs.
+void SEELabel(Board &, const StrArgs tokens) {
+  if (tokens.size() < 3) {
+    std::cout << "usage: seelabel <in> <out>" << std::endl;
+    return;
+  }
+  const bool chess960 = settings::get_chess960_mode();
+  settings::set_chess960_mode(true);
+  std::ifstream in(tokens[1], std::ios::binary);
+  std::ofstream out(tokens[2], std::ios::binary);
+  std::vector<uint16_t> cols;
+  size_t rows = 0, timed = 0;
+  double quiet_ns = 0, eval_ns = 0, empty_ns = 0;
+  volatile bool sink_b = false;
+  volatile float sink_f = 0;
+  uint8_t n;
+  while (in.read(reinterpret_cast<char*>(&n), 1)) {
+    cols.resize(n);
+    in.read(reinterpret_cast<char*>(cols.data()), 2 * n);
+    std::array<float, 6> result;
+    result.fill(std::nanf(""));
+    Board board;
+    board.SetBoard(row_to_fen_tokens(cols, true));
+    SEESummary s = SummarizeSEE(board);
+    result[0] = s.any; result[1] = s.best; result[2] = s.moves;
+    if (!board.InCheck()) {
+      Board passed;
+      passed.SetBoard(row_to_fen_tokens(cols, false));
+      SEESummary p = SummarizeSEE(passed);
+      result[3] = p.any; result[4] = p.best; result[5] = p.moves;
+    }
+    // Timing, on the row as stored: an empty interval, the quiet test, an evaluation.
+    Time t0 = now();
+    Time t1 = now();
+    sink_b = AnySEEMove(board);
+    Time t2 = now();
+    sink_f = net_evaluation::ScoreBoard(board).to_wpct();
+    Time t3 = now();
+    empty_ns += std::chrono::duration<double, std::nano>(t1 - t0).count();
+    quiet_ns += std::chrono::duration<double, std::nano>(t2 - t1).count();
+    eval_ns += std::chrono::duration<double, std::nano>(t3 - t2).count();
+    ++timed;
+    out.write(reinterpret_cast<const char*>(result.data()), sizeof(result));
+    ++rows;
+  }
+  (void)sink_b; (void)sink_f;
+  settings::set_chess960_mode(chess960);
+  std::cout << "seelabel " << rows << " ns_per_position quiet_test " << quiet_ns / timed
+            << " eval_from_scratch " << eval_ns / timed << " timer " << empty_ns / timed << std::endl;
+}
+
 void QSLabel(Board &, const StrArgs tokens) {
   if (tokens.size() < 3) {
     std::cout << "usage: qslabel <in> <out>" << std::endl;
