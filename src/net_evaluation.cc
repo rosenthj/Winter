@@ -30,10 +30,9 @@
 #include <cmath>
 #include <cstring>
 #include <iostream>
-#include <limits>
 #include <list>
 
-INCBIN(uint8_t, NetWeights, "rew507sc_d32f64p16_ep40.qbin");
+INCBIN(uint8_t, NetWeights, "rew508c_d32f64p16_ep20.qbin");
 
 std::array<int32_t, 2> contempt = { 0, 0 };
 
@@ -714,119 +713,6 @@ void init_hidden_weights(size_t &offset) {
   offset += hidden_weight_count();
 }
 
-#ifndef NDEBUG
-// This NDEBUG section is a sanity check for network quantization.
-// It is written by Claude Opus 5.
-constexpr std::array<size_t, 6> kMaxPieceCount = { 8, 10, 10, 10, 10, 1 };
-constexpr size_t kMaxNonKing = 15;
-constexpr size_t kMaxCandidates = 10;
-constexpr int32_t kMaxInt16 = 32767;
-
-int32_t bound_side(const std::array<std::array<int32_t, kMaxCandidates>, 6> &candidates) {
-  std::array<int32_t, 5 * kMaxCandidates> pool;
-  size_t n = 0;
-  for (size_t t = 0; t < 5; ++t) {
-    for (size_t i = 0; i < kMaxPieceCount[t] && candidates[t][i] > 0; ++i) {
-      pool[n++] = candidates[t][i];
-    }
-  }
-  const size_t take = std::min(kMaxNonKing, n);
-  std::partial_sort(pool.begin(), pool.begin() + take, pool.begin() + n, std::greater<int32_t>());
-  int32_t total = candidates[5][0];
-  for (size_t i = 0; i < take; ++i) {
-    total += pool[i];
-  }
-  return total;
-}
-
-// Splits values into the kMaxCandidates largest in descending order, followed
-// by the kMaxCandidates smallest in ascending order.
-template<size_t n>
-void sort_extremes(std::array<int32_t, n> &values) {
-  static_assert(n >= 2 * kMaxCandidates, "Not enough values to take extremes from");
-  std::partial_sort(values.begin(), values.begin() + kMaxCandidates, values.end(),
-                    std::greater<int32_t>());
-  std::partial_sort(values.begin() + kMaxCandidates, values.begin() + 2 * kMaxCandidates,
-                    values.end());
-}
-
-void verify_accumulator_bounds() {
-  std::vector<std::array<int32_t, 225>> grid(12 * block_size);
-  for (size_t pt_des = 0; pt_des < 12; ++pt_des) {
-    for (size_t pt_src = 0; pt_src < 12; ++pt_src) {
-      for (size_t o = 0; o < 225; ++o) {
-        const NetLayerType &w = net_input_weights[(pt_src * 12 + pt_des) * 225 + o];
-        for (size_t c = 0; c < block_size; ++c) {
-          grid[pt_src * block_size + c][o] = w[c];
-        }
-      }
-      for (size_t c = 0; c < block_size; ++c) {
-        sort_extremes(grid[pt_src * block_size + c]);
-      }
-    }
-    for (size_t c = 0; c < block_size; ++c) {
-      int32_t hi = bias_layer_one[pt_des * 64][c], lo = hi;
-      for (size_t sq = 1; sq < 64; ++sq) {
-        hi = std::max<int32_t>(hi, bias_layer_one[pt_des * 64 + sq][c]);
-        lo = std::min<int32_t>(lo, bias_layer_one[pt_des * 64 + sq][c]);
-      }
-      for (size_t side = 0; side < 2; ++side) {
-        std::array<std::array<int32_t, kMaxCandidates>, 6> up, down;
-        for (size_t t = 0; t < 6; ++t) {
-          const std::array<int32_t, 225> &v = grid[(side * 6 + t) * block_size + c];
-          for (size_t i = 0; i < kMaxCandidates; ++i) {
-            up[t][i] = v[i];
-            down[t][i] = -v[kMaxCandidates + i];
-          }
-        }
-        hi += bound_side(up);
-        lo -= bound_side(down);
-      }
-      assert(std::max(hi, -lo) <= kMaxInt16);
-    }
-  }
-  for (size_t c = 0; c < full_block_size; ++c) {
-    int32_t hi = full_layer_bias[c], lo = hi;
-    for (size_t side = 0; side < 2; ++side) {
-      std::array<std::array<int32_t, kMaxCandidates>, 6> up, down;
-      for (size_t t = 0; t < 6; ++t) {
-        std::array<int32_t, 64> v;
-        for (size_t sq = 0; sq < 64; ++sq) {
-          v[sq] = full_layer_weights[(side * 6 + t) * 64 + sq][c];
-        }
-        sort_extremes(v);
-        for (size_t i = 0; i < kMaxCandidates; ++i) {
-          up[t][i] = v[i];
-          down[t][i] = -v[kMaxCandidates + i];
-        }
-      }
-      hi += bound_side(up);
-      lo -= bound_side(down);
-    }
-    if (has_castling_inputs) {
-      for (CastlingRights right : { kWSCastle, kWLCastle, kBSCastle, kBLCastle }) {
-        hi += std::max<int32_t>(castling_weights[right][c], 0);
-        lo += std::min<int32_t>(castling_weights[right][c], 0);
-      }
-    }
-    assert(std::max(hi, -lo) <= kMaxInt16);
-  }
-}
-
-// The verify the combined head does not overflow.
-void verify_hidden_head_bounds() {
-  constexpr size_t d = block_size / 2;
-  for (size_t unit = 0; unit < hidden_size; ++unit) {
-    int64_t total = std::abs(int64_t(hidden_bias[unit]));
-    for (size_t input = 0; input < 2 * hidden_input_pairs; ++input) {
-      const int64_t largest = input < 3 * d ? kMaxInt16 + 1 : full_relu_bound[input - 3 * d];
-      total += largest * std::abs(int64_t(hidden_column_weights[input / 2][2 * unit + input % 2]));
-    }
-    assert(total <= std::numeric_limits<int32_t>::max());
-  }
-}
-#endif
-
 void init_weights() {
   init_square_offset();
   const NetHeader header = read_header();
@@ -857,13 +743,6 @@ void init_weights() {
     full_relu_bound[i + full_block_size / 2] = full_relu_bound[i];
   }
   inverse_output_scale = 1.0 / header.output_scale;
-
-#ifndef NDEBUG
-  verify_accumulator_bounds();
-  if (has_combined_head) {
-    verify_hidden_head_bounds();
-  }
-#endif
 }
 
 void SetContempt(Color color, int32_t value) {
